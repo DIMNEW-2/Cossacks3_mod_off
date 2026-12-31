@@ -416,14 +416,27 @@ def patch_nothing(text):
     # diagnostics: show the first meaningful lines so the insert point is visible in the build log
     first_lines = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("//")][:3]
     print(f"  ! nothing.inc first lines: {first_lines}")
-    # Stock 2.2.3 nothing.inc starts with state metadata (section.begin /
-    # Name = ... / UsedFileName = ...), the state body lives further down.
-    # Inserting before the header breaks compilation, so skip P5 and ask
-    # for the file head instead of guessing the body anchor.
+    # Stock 2.2.3 nothing.inc is a state description: section.begin metadata,
+    # then `Code : struct.begin` whose entries `[*] = ;<code line>` form the
+    # state body. Insert the fire call right before the victim-search block
+    # (searchradius/bsearchenemy) in the authoritative branch; never guess.
     if first_lines and first_lines[0].lower() == "section.begin":
-        print("  ! P5 skipped: nothing.inc starts with state metadata (section.begin).")
-        print("    Send the first ~40 lines of this file to anchor the fire call in the state body.")
-        return text
+        code_idx = next((i for i, ln in enumerate(lines)
+                         if "struct.begin" in ln and "code" in ln.lower()), None)
+        anchor_idx = next((i for i, ln in enumerate(lines)
+                           if "searchradius" in ln and "bsearchenemy" in ln), None)
+        if code_idx is None or anchor_idx is None or anchor_idx < code_idx:
+            print("  ! P5 skipped: state body anchor (Code struct / victim-search block) not found in nothing.inc.")
+            print("    Send the first ~40 lines of this file to anchor the fire call.")
+            return text
+        m = re.match(r"^(\s*\[\*\]\s*=\s*;?\s*)", lines[anchor_idx])
+        prefix = m.group(1) if m else "      [*] = ;         "
+        hnd_name = "myHnd" if "var myHnd" in text else "GetGameObjectMyHandle"
+        lines[anchor_idx:anchor_idx] = [
+            f"{prefix}_garr_Fire({hnd_name}); // {MARKER}: garrison fire tick"
+        ]
+        print(f"  + P5 garrison fire call in nothing.inc before victim-search block (line {anchor_idx + 1})")
+        return "\n".join(lines)
     call = f"   _garr_Fire(GetGameObjectMyHandle); // {MARKER}: garrison fire tick"
     for i, ln in enumerate(lines):
         if ln.strip().lower() == "begin":

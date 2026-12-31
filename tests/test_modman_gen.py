@@ -248,6 +248,28 @@ sout = build.patch_nothing(FAKE_NOTHING_SECTION)
 check(sout == FAKE_NOTHING_SECTION, "nothing.inc section header: left unchanged")
 check("c3_garrison" not in sout, "nothing.inc section header: no marker inserted")
 
+# реальный формат nothing.inc (state description): якорь — блок поиска жертвы в Code struct
+FAKE_NOTHING_STATE = """section.begin
+   Name = Nothing
+   UsedFileName =
+   Code : struct.begin
+      [*] = ;args arg_obj : TObj;
+      [*] = ;var myHnd : Integer = GetGameObjectMyHandle;
+      [*] = ;if (TObjProp(pobjprop).searchradius>0) and (arg_obj.bsearchenemy) then
+      [*] = ;   _unit_DoSearchVictim(myHnd, false);
+   struct.end
+section.end
+"""
+stout = build.patch_nothing(FAKE_NOTHING_STATE)
+slines = stout.split("\n")
+fire_idx = next((i for i, ln in enumerate(slines) if "_garr_Fire(myHnd);" in ln), None)
+anchor_idx = next(i for i, ln in enumerate(slines) if "searchradius>0" in ln)
+check(fire_idx is not None, "nothing.inc state: fire call inserted")
+check(fire_idx is not None and fire_idx < anchor_idx, "nothing.inc state: inserted before victim-search block")
+check(fire_idx is not None and slines[fire_idx].strip().startswith("[*] = ;"),
+      "nothing.inc state: line in [*] = ; struct format")
+check(fire_idx is not None and "section.begin" in slines[0], "nothing.inc state: header untouched")
+
 print()
 if failures:
     print(f"{len(failures)} FAILURES")
