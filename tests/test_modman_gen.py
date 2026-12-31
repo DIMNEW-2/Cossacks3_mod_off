@@ -1,0 +1,152 @@
+"""Тесты генератора ModMan-версии (modman/c3_garrison/build.py) на синтетике.
+
+Запуск:  python3 tests/test_modman_gen.py
+
+Собирает минимальные фейковые unit.script / nothing.inc с сигнатурами в стиле
+игры и проверяет: распарсились имена параметров, вставки ёмкостей/входа/огня
+на месте, баланс begin/end, повторный запуск отклоняется, чужие сигнатуры
+дают понятную ошибку. Реальный unit.script здесь не нужен и не читается.
+"""
+import importlib.util
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location(
+    "garrison_build", ROOT / "modman" / "c3_garrison" / "build.py")
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+
+failures = []
+
+
+def check(cond, message):
+    print(("OK  " if cond else "FAIL") + " " + message)
+    if not cond:
+        failures.append(message)
+
+
+FAKE_UNIT = """// fake stock unit.script (test fixture)
+function _misc_GetObjectArgData(const hnd : Integer; const ind : Integer) : Pointer;
+begin
+   Result := nil;
+end;
+
+function _unit_GetTObj(const hnd : Integer) : Pointer;
+begin
+   Result := nil;
+end;
+
+function _unit_InitBase(pobjbase, pobjprop : Pointer; cid : Integer; id : Integer) : Pointer;
+var dummy : Integer;
+begin
+   dummy := 0;
+   Result := pobjprop;
+end;
+
+function _unit_TryAttack(const goHnd : Integer; const trgHnd : Integer; const bLock : Boolean) : Integer;
+begin
+   Result := 0;
+end;
+
+procedure _unit_BuildingTryAttack(const goHnd : Integer; const trgHnd : Integer);
+begin
+end;
+
+function _unit_CanGoInside(const goHnd : Integer; const trgHnd : Integer) : Boolean;
+begin
+   Result := False;
+end;
+"""
+
+FAKE_UNIT_TOBJPROP = FAKE_UNIT.replace(
+    "function _unit_InitBase(pobjbase, pobjprop : Pointer; cid : Integer; id : Integer)",
+    "function _unit_InitBase(pobjbase : Pointer; objprop : TObjProp; cid, id : Integer)")
+
+FAKE_NOTHING = """begin
+   // building idle tick
+end;
+"""
+
+
+def run_case(src, label):
+    out = build.patch_unit_script(src)
+    check("_garr_CanEnter" in out and "_garr_Fire" in out, f"{label}: helpers present")
+    check(out.index("function _garr_CanEnter") < out.index("function _unit_CanGoInside"),
+          f"{label}: helpers before _unit_CanGoInside")
+    for sid in ("eurtow", "rustow", "turtow", "eurswa", "russwa", "turswa",
+                "eursga", "russga", "tursga", "ukrwwa", "ukrwga"):
+        check(f"'{sid}'" in out, f"{label}: sid {sid} in capacity block")
+    check("exitmaxdelay := 0.5" in out, f"{label}: exitmaxdelay set")
+    check("if _garr_CanEnter(goHnd, trgHnd) then begin Result := True; exit; end;" in out,
+          f"{label}: entry check with parsed param names")
+    check("_garr_Fire(goHnd);" in out, f"{label}: fire call in _unit_BuildingTryAttack")
+    b, e = build.balance_counts(out.split("\n"))
+    check(b == e, f"{label}: begin/end balance ({b} == {e})")
+    return out
+
+
+out1 = run_case(FAKE_UNIT, "Pointer objprop")
+check("TObjProp(pobjprop).transport := 10;" in out1, "Pointer objprop: cast access .transport := 10")
+check("TObjProp(pobjprop).transport := 3;" in out1, "Pointer objprop: stone segment 3")
+check("TObjProp(pobjprop).transport := 2;" in out1, "Pointer objprop: gate/palisade 2")
+
+out2 = run_case(FAKE_UNIT_TOBJPROP, "TObjProp objprop")
+check("objprop.transport := 10;" in out2, "TObjProp objprop: direct access .transport := 10")
+check("TObjProp(objprop).transport" not in out2, "TObjProp objprop: no cast")
+
+# nothing.inc
+nout = build.patch_nothing(FAKE_NOTHING)
+check("_garr_Fire(GetGameObjectMyHandle);" in nout, "nothing.inc: fire call inserted")
+check(nout.split("\n").index("begin") < nout.index("_garr_Fire(GetGameObjectMyHandle);"),
+      "nothing.inc: fire call after begin")
+
+# идемпотентность: повторный прогон по уже пропатченному файлу — ошибка
+try:
+    build.patch_unit_script(out1)
+    check(False, "idempotency: second run must raise")
+except build.PatchError as exc:
+    check("already contains" in str(exc), f"idempotency: second run rejected ({exc})")
+
+# негатив: CanGoInside возвращает не Boolean
+bad = FAKE_UNIT.replace(
+    "function _unit_CanGoInside(const goHnd : Integer; const trgHnd : Integer) : Boolean;",
+    "function _unit_CanGoInside(const goHnd : Integer; const trgHnd : Integer) : Integer;")
+try:
+    build.patch_unit_script(bad)
+    check(False, "negative: non-Boolean CanGoInside must raise")
+except build.PatchError as exc:
+    check("Boolean" in str(exc), f"negative: non-Boolean CanGoInside rejected ({exc})")
+
+# негатив: нет _unit_InitBase
+bad2 = FAKE_UNIT.replace("_unit_InitBase", "_unit_InitSomethingElse")
+try:
+    build.patch_unit_script(bad2)
+    check(False, "negative: missing InitBase must raise")
+except build.PatchError as exc:
+    check("not found" in str(exc), f"negative: missing InitBase rejected ({exc})")
+
+# синтаксис хелперов: ключевые конструкции DWS на месте
+for needle in ("gc_obj_usage_shooter", "gc_obj_usage_archer", "gc_obj_usage_tower",
+               "gc_obj_usage_hardwall", "gc_obj_usage_weakwall", "gc_argunit_inside",
+               "GetGameObjectsInRadius(x, z, maxR, False, False, 0, 0, 0, True,",
+               "_unit_TryAttack(h, best, False)", "gProgress.progresstick",
+               "GetGameObjectUniqueIdByHandle(contH)"):
+    check(needle in "\n".join(build.HELPERS), f"helpers: contains {needle!r}")
+
+# ёмкости генератора == ёмкостям Lua-версии
+lua = (ROOT / "mod" / "c3_garrison" / "shared.lua").read_text(encoding="utf-8")
+m = re.search(r"CONTAINER_SLOTS\s*=\s*\{(.*?)\n\}", lua, re.S)
+lua_slots = {sid: int(v) for sid, v in re.findall(r"^\s*([a-z0-9]+)\s*=\s*(\d+)\s*,", m.group(1), re.M)}
+gen_slots = {}
+for sids, slots in build.CAPACITY_GROUPS:
+    for sid in sids:
+        gen_slots[sid] = slots
+check(gen_slots == lua_slots, f"capacities match Lua version ({gen_slots} вс {lua_slots})")
+
+print()
+if failures:
+    print(f"{len(failures)} FAILURES")
+    sys.exit(1)
+print("all modman generator tests passed")

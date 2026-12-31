@@ -187,7 +187,7 @@ begin
             var z : Float = GetGameObjectPositionZByHandle(h);
             var best : Integer = 0;
             var bestD : Float = maxR * maxR;
-            GetGameObjectsInRadius(x, z, maxR, False, False, 0, '', 0, True, False, False, False, False, False);
+            GetGameObjectsInRadius(x, z, maxR, False, False, 0, 0, 0, True, False, False, False, False, False);
             for j := 0 to GetGameObjectListCount - 1 do
             begin
                var th : Integer = GetGameObjectListByIndex(j);

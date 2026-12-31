@@ -2,8 +2,16 @@
 
 Моды для официальной **Cossacks 3 (2.2.3.92.6008, Steam/GOG)**.
 Основной мод — **`c3_garrison`**: стрелки и лучники заходят внутрь башен
-и на стены, стреляют изнутри и выходят по команде. Платформа:
-[OverlordDev/cossacks3-modloader](https://github.com/OverlordDev/cossacks3-modloader).
+и на стены, стреляют изнутри и выходят по команде. Две реализации одного
+и того же механизма:
+
+- [`mod/c3_garrison/`](mod/c3_garrison/) — для
+  [OverlordDev/modloader](https://github.com/OverlordDev/cossacks3-modloader)
+  (Lua: shared+client, выход по **F6**).
+- [`modman/c3_garrison/`](modman/c3_garrison/) — для штатного
+  **Mod Manager** (без Lua): `build.py` патчит оригинальные
+  `unit.script`/`nothing.inc` из вашей установленной игры; выход —
+  клик по иконке юнита в панели здания. Подробнее: [`docs/MODMAN.md`](docs/MODMAN.md).
 
 ## c3_garrison (v0.1, экспериментальная)
 
@@ -32,5 +40,11 @@ python3 tests/test_mod_static.py     # статические проверки (
 python3 tests/run_lua_tests.py       # логика shared.lua на стабах API (нужен pip install lupa)
 ```
 
-Статус: синтаксис Lua и логика на стабах проверены; **в установленной игре
-мод ещё не проверялся** — нужен запуск по чек-листу из `docs/TESTING.md`.
+```sh
+python3 tests/test_modman_gen.py     # генератор ModMan-версии на синтетических скриптах
+```
+
+Статус: синтаксис Lua, логика на стабах и генератор ModMan-версии
+проверены; **в установленной игре моды ещё не проверялись** — нужны
+запуски по чек-листам из [`docs/TESTING.md`](docs/TESTING.md) (модлоадер)
+и [`docs/MODMAN.md`](docs/MODMAN.md) (ModMan).
