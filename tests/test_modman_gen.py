@@ -75,6 +75,15 @@ def run_case(src, label):
     check("_garr_CanEnter" in out and "_garr_Fire" in out, f"{label}: helpers present")
     check(out.index("function _garr_CanEnter") < out.index("function _unit_CanGoInside"),
           f"{label}: helpers before _unit_CanGoInside")
+    # forward перед _unit_InitBase, тела — перед _unit_BuildingTryAttack:
+    # иначе вызов из BuildingTryAttack (8489) ссылается на ещё не объявленные функции.
+    fwd = out.index("function _garr_CanEnter(const h : Integer; const trg : Integer) : Boolean; forward;")
+    check(fwd < out.index("function _unit_InitBase"), f"{label}: forward before _unit_InitBase")
+    body = out.index("procedure _garr_Fire", fwd + 1)
+    check(body < out.index("procedure _unit_BuildingTryAttack"),
+          f"{label}: helper bodies before _unit_BuildingTryAttack")
+    check(body < out.index("function _unit_CanGoInside"),
+          f"{label}: helper bodies before _unit_CanGoInside")
     for sid in ("eurtow", "rustow", "turtow", "eurswa", "russwa", "turswa",
                 "eursga", "russga", "tursga", "ukrwwa", "ukrwga"):
         check(f"'{sid}'" in out, f"{label}: sid {sid} in capacity block")
@@ -201,6 +210,29 @@ with tempfile.TemporaryDirectory() as td:
     text = (fake_game / "mods" / "mods.ini").read_text(encoding="latin-1")
     check("dir = ..\\c3_garrison" in text and "dir = ..\\other_mod" in text,
           "install (existing mods.ini): entry appended, other mods kept")
+
+# build(nothing=False): nothing.inc не патчится и не попадает в сборку (бисект ошибок компиляции)
+with tempfile.TemporaryDirectory() as td:
+    td = Path(td)
+    game = td / "game"
+    (game / "data" / "scripts" / "lib").mkdir(parents=True)
+    (game / "data" / "scripts" / "units" / "building.inc").mkdir(parents=True)
+    (game / "data" / "scripts" / "lib" / "unit.script").write_text(FAKE_UNIT, encoding="latin-1")
+    (game / "data" / "scripts" / "units" / "building.inc" / "nothing.inc").write_text(FAKE_NOTHING, encoding="latin-1")
+    out_dir = td / "out"
+    old_build_dir = build.BUILD_DIR
+    build.BUILD_DIR = out_dir
+    try:
+        build.build(game, nothing=False)
+        check((out_dir / "data" / "scripts" / "lib" / "unit.script").is_file(),
+              "build --no-nothing: unit.script built")
+        check(not (out_dir / "data" / "scripts" / "units" / "building.inc" / "nothing.inc").exists(),
+              "build --no-nothing: nothing.inc excluded")
+        build.build(game, nothing=True)
+        check((out_dir / "data" / "scripts" / "units" / "building.inc" / "nothing.inc").is_file(),
+              "build default: nothing.inc included")
+    finally:
+        build.BUILD_DIR = old_build_dir
 
 print()
 if failures:

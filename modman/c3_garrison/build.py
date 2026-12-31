@@ -344,6 +344,17 @@ def patch_unit_script(text):
     print(f"  + P1 capacity block in _unit_InitBase (line {begin_idx + 2}), "
           f"objprop={objprop_name} ({otype}), cid={cid_name}, id={id_name}")
 
+    # --- P0: forward declarations (helpers are used above their bodies) ---
+    decl = find_decl(lines, "_unit_InitBase")
+    fwd = [
+        f"// {MARKER}: forward declarations (bodies inserted later)",
+        "function _garr_CanEnter(const h : Integer; const trg : Integer) : Boolean; forward;",
+        "procedure _garr_Fire(const contH : Integer); forward;",
+        "",
+    ]
+    lines[decl:decl] = fwd
+    print(f"  + P0 forward declarations before _unit_InitBase (line {decl + 1})")
+
     # --- P3: helpers before _unit_CanGoInside ---
     decl = find_decl(lines, "_unit_CanGoInside")
     flat, params, rettype, hend = parse_header(lines, decl, "_unit_CanGoInside")
@@ -353,8 +364,17 @@ def patch_unit_script(text):
     if len(flat) < 2:
         raise PatchError(f"_unit_CanGoInside: expected >=2 parameters (unit, target), got {flat}")
     unit_name, trg_name = flat[0], flat[1]
-    lines[decl:decl] = HELPERS + [""]
-    print(f"  + P3 helpers _garr_CanEnter/_garr_Fire before _unit_CanGoInside (line {decl + 1})")
+    # Bodies must precede every call site in this file: _unit_BuildingTryAttack
+    # (~8456) sits above _unit_CanGoInside (~10048), so anchor on it when present.
+    anchor_decl = decl
+    anchor_name = "_unit_CanGoInside"
+    try:
+        anchor_decl = find_decl(lines, "_unit_BuildingTryAttack")
+        anchor_name = "_unit_BuildingTryAttack"
+    except PatchError:
+        pass
+    lines[anchor_decl:anchor_decl] = HELPERS + [""]
+    print(f"  + P3 helpers _garr_CanEnter/_garr_Fire before {anchor_name} (line {anchor_decl + 1})")
 
     # --- P2: entry permission at the top of _unit_CanGoInside body ---
     decl = find_decl(lines, "_unit_CanGoInside")
@@ -393,6 +413,9 @@ def patch_nothing(text):
     lines = text.split("\n")
     if MARKER in text:
         raise PatchError("nothing.inc already contains c3_garrison patches")
+    # diagnostics: show the first meaningful lines so the insert point is visible in the build log
+    first_lines = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("//")][:3]
+    print(f"  ! nothing.inc first lines: {first_lines}")
     call = f"   _garr_Fire(GetGameObjectMyHandle); // {MARKER}: garrison fire tick"
     for i, ln in enumerate(lines):
         if ln.strip().lower() == "begin":
@@ -524,7 +547,7 @@ NOTES
 """
 
 
-def build(game_root):
+def build(game_root, nothing=True):
     print(f"Source game: {game_root}")
     src_unit = game_root / UNIT_SCRIPT_REL
     print(f"Patching {UNIT_SCRIPT_REL} ({src_unit.stat().st_size:,} bytes)...")
@@ -533,9 +556,12 @@ def build(game_root):
     except PatchError as exc:
         sys.exit(f"ERROR: {exc}")
 
+    if not nothing:
+        print("  ! P5 skipped (--no-nothing): nothing.inc is untouched; "
+              "towers still fire via _unit_BuildingTryAttack, wall segments will not")
     patched_nothing = None
     nothing_rel = None
-    for cand in NOTHING_CANDIDATES:
+    for cand in NOTHING_CANDIDATES if nothing else []:
         p = game_root / cand
         if p.is_file():
             nothing_rel = cand
@@ -620,10 +646,13 @@ def main():
     ap.add_argument("--game", help="path to the Cossacks 3 install root")
     ap.add_argument("--install", action="store_true",
                     help="copy the built mod into <game>/mods and register it in mods.ini")
+    ap.add_argument("--no-nothing", action="store_true",
+                    help="do not patch building.inc/nothing.inc (bisect compile errors; "
+                         "wall garrisons will not fire)")
     args = ap.parse_args()
 
     game_root = find_game(args.game)
-    build(game_root)
+    build(game_root, nothing=not args.no_nothing)
     if args.install:
         print()
         install(game_root)
