@@ -145,6 +145,63 @@ for sids, slots in build.CAPACITY_GROUPS:
         gen_slots[sid] = slots
 check(gen_slots == lua_slots, f"capacities match Lua version ({gen_slots} вс {lua_slots})")
 
+# nothing.inc без begin, но с var-блоком в начале: вызов после var-секции
+FAKE_NOTHING_VAR = """var i : Integer;
+var h : Integer;
+// building idle tick
+DoSomething(i);
+"""
+vout = build.patch_nothing(FAKE_NOTHING_VAR)
+vlines = vout.split("\n")
+call_idx = next(i for i, ln in enumerate(vlines) if "_garr_Fire(GetGameObjectMyHandle);" in ln)
+var_idx = next(i for i, ln in enumerate(vlines) if ln.strip() == "var h : Integer;")
+check(var_idx < call_idx, "nothing.inc var: fire call after var section")
+check(vlines.index("DoSomething(i);") > call_idx, "nothing.inc var: fire call before first statement")
+
+# install без mods.ini: создаёт минимальный mods.ini и копирует мод
+import tempfile
+with tempfile.TemporaryDirectory() as td:
+    td = Path(td)
+    fake_build = td / "build_src"
+    (fake_build / "data").mkdir(parents=True)
+    (fake_build / "data" / "unit.txt").write_text("x", encoding="utf-8")
+    fake_game = td / "game"
+    (fake_game / "mods").mkdir(parents=True)
+    old_build_dir = build.BUILD_DIR
+    build.BUILD_DIR = fake_build
+    try:
+        build.install(fake_game)
+    finally:
+        build.BUILD_DIR = old_build_dir
+    check((fake_game / "mods" / "c3_garrison" / "data" / "unit.txt").is_file(),
+          "install (no mods.ini): mod copied")
+    mods_ini_text = (fake_game / "mods" / "mods.ini").read_text(encoding="latin-1")
+    check("dir = ..\\c3_garrison" in mods_ini_text, "install (no mods.ini): entry registered")
+    check("mods : struct.begin" in mods_ini_text and "section.end" in mods_ini_text,
+          "install (no mods.ini): minimal structure created")
+
+# install с существующим mods.ini: запись добавляется в конец блока, файл не затирается
+with tempfile.TemporaryDirectory() as td:
+    td = Path(td)
+    fake_build = td / "build_src"
+    fake_build.mkdir(parents=True)
+    (fake_build / "f.txt").write_text("x", encoding="utf-8")
+    fake_game = td / "game"
+    (fake_game / "mods").mkdir(parents=True)
+    (fake_game / "mods" / "mods.ini").write_text(
+        "section.begin\n   mods : struct.begin\n      [*] : struct.begin\n"
+        "         dir = ..\\other_mod\n         dis = False\n      struct.end\n"
+        "   struct.end\nsection.end\n", encoding="latin-1")
+    old_build_dir = build.BUILD_DIR
+    build.BUILD_DIR = fake_build
+    try:
+        build.install(fake_game)
+    finally:
+        build.BUILD_DIR = old_build_dir
+    text = (fake_game / "mods" / "mods.ini").read_text(encoding="latin-1")
+    check("dir = ..\\c3_garrison" in text and "dir = ..\\other_mod" in text,
+          "install (existing mods.ini): entry appended, other mods kept")
+
 print()
 if failures:
     print(f"{len(failures)} FAILURES")

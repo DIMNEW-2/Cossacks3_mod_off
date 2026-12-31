@@ -399,9 +399,29 @@ def patch_nothing(text):
             lines[i + 1:i + 1] = [f"   // {MARKER}: garrison fire tick", call]
             print(f"  + P5 garrison fire call in nothing.inc after 'begin' (line {i + 2})")
             return "\n".join(lines)
-    # fallback: state body without begin — prepend as first statement lines
-    lines[0:0] = [f"// {MARKER}: garrison fire tick", call]
-    print("  + P5 garrison fire call prepended to nothing.inc (no 'begin' found)")
+    # No standalone 'begin': the state body is bare statements. If the file
+    # starts with a var section, insert after it (a call before 'var' would
+    # not compile); otherwise prepend as the first statement.
+    j = 0
+    seen_var = False
+    while j < len(lines):
+        s = lines[j].strip()
+        ls = s.lower()
+        if s == "" or ls.startswith("//"):
+            j += 1
+            continue
+        if ls.startswith("var") and (len(ls) == 3 or not (ls[3].isalnum() or ls[3] == "_")):
+            seen_var = True
+            j += 1
+            continue
+        if seen_var and ls.endswith(";") and ":" in s:
+            j += 1  # continuation line of the var block
+            continue
+        break
+    insert_at = j if seen_var else 0
+    where = "after var section" if seen_var else "at file start"
+    lines[insert_at:insert_at] = [f"// {MARKER}: garrison fire tick", call]
+    print(f"  + P5 garrison fire call in nothing.inc {where} (no 'begin' found, line {insert_at + 1})")
     return "\n".join(lines)
 
 
@@ -551,34 +571,46 @@ def install(game_root):
     src = BUILD_DIR
     dst = game_root / "mods" / MOD_NAME
     mods_ini = game_root / "mods" / "mods.ini"
-    if not mods_ini.is_file():
-        sys.exit(f"ERROR: {mods_ini} does not exist; cannot register mod. "
-                 "Copy the build folder manually (see README.txt in it).")
+
     if dst.exists():
         print(f"Removing existing mod at {dst}")
         shutil.rmtree(dst)
     print(f"Copying {src} -> {dst}")
     shutil.copytree(src, dst)
 
-    text = read_latin1(mods_ini)
+    entry = ("      [*] : struct.begin\n"
+             f"         dir = ..\\{MOD_NAME}\n"
+             "         dis = False\n"
+             "      struct.end\n")
     entry_marker = f"dir = ..\\{MOD_NAME}"
-    if entry_marker in text:
-        print(f"Mod already registered in {mods_ini}, skipping mods.ini edit.")
+
+    if not mods_ini.is_file():
+        # Mod Manager has never run in this install (no mods.ini yet) --
+        # create a minimal one with the known block layout.
+        minimal = ("section.begin\n"
+                   "   mods : struct.begin\n"
+                   + entry +
+                   "   struct.end\n"
+                   "section.end\n")
+        write_latin1(mods_ini, minimal)
+        print(f"Created {mods_ini} (was missing) and registered the mod.")
+        print("  If Mod Manager does not list the mod, start modman.exe once")
+        print("  and compare its mods.ini format with the created file.")
     else:
-        anchor = "   struct.end\nsection.end"
-        if anchor not in text:
-            sys.exit(f"ERROR: anchor not found in {mods_ini}; register manually:\n"
-                     "      [*] : struct.begin\n"
-                     f"         dir = ..\\{MOD_NAME}\n"
-                     "         dis = False\n"
-                     "      struct.end")
-        entry = ("      [*] : struct.begin\n"
-                 f"         dir = ..\\{MOD_NAME}\n"
-                 "         dis = False\n"
-                 "      struct.end\n")
-        text = text.replace(anchor, entry + anchor, 1)
-        write_latin1(mods_ini, text)
-        print(f"Registered mod in {mods_ini}.")
+        text = read_latin1(mods_ini)
+        if entry_marker in text:
+            print(f"Mod already registered in {mods_ini}, skipping mods.ini edit.")
+        else:
+            anchor = "   struct.end\nsection.end"
+            if anchor not in text:
+                print(f"WARNING: end anchor not found in {mods_ini}; "
+                      f"the mod was copied to {dst} but NOT registered.")
+                print("  Register it manually inside the 'mods : struct.begin' block:")
+                print(entry)
+            else:
+                text = text.replace(anchor, entry + anchor, 1)
+                write_latin1(mods_ini, text)
+                print(f"Registered mod in {mods_ini}.")
     print("Restart Cossacks 3 (or run modman.exe) to activate.")
 
 
