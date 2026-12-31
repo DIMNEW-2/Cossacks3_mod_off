@@ -234,6 +234,20 @@ with tempfile.TemporaryDirectory() as td:
     finally:
         build.BUILD_DIR = old_build_dir
 
+# nothing.inc начинается с метаданных состояния (section.begin): P5 пропускается, файл не трогаем
+FAKE_NOTHING_SECTION = """section.begin
+Name = Nothing
+UsedFileName =
+Code : struct.begin
+   [*] = ;
+   DoSomething;
+   struct.end
+section.end
+"""
+sout = build.patch_nothing(FAKE_NOTHING_SECTION)
+check(sout == FAKE_NOTHING_SECTION, "nothing.inc section header: left unchanged")
+check("c3_garrison" not in sout, "nothing.inc section header: no marker inserted")
+
 print()
 if failures:
     print(f"{len(failures)} FAILURES")

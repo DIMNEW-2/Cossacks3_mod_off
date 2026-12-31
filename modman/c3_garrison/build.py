@@ -416,6 +416,14 @@ def patch_nothing(text):
     # diagnostics: show the first meaningful lines so the insert point is visible in the build log
     first_lines = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("//")][:3]
     print(f"  ! nothing.inc first lines: {first_lines}")
+    # Stock 2.2.3 nothing.inc starts with state metadata (section.begin /
+    # Name = ... / UsedFileName = ...), the state body lives further down.
+    # Inserting before the header breaks compilation, so skip P5 and ask
+    # for the file head instead of guessing the body anchor.
+    if first_lines and first_lines[0].lower() == "section.begin":
+        print("  ! P5 skipped: nothing.inc starts with state metadata (section.begin).")
+        print("    Send the first ~40 lines of this file to anchor the fire call in the state body.")
+        return text
     call = f"   _garr_Fire(GetGameObjectMyHandle); // {MARKER}: garrison fire tick"
     for i, ln in enumerate(lines):
         if ln.strip().lower() == "begin":
@@ -582,9 +590,11 @@ def build(game_root, nothing=True):
 
     write_latin1(BUILD_DIR / UNIT_SCRIPT_REL, patched_unit)
     print(f"  -> {BUILD_DIR / UNIT_SCRIPT_REL}")
-    if patched_nothing is not None and nothing_rel is not None:
+    if patched_nothing is not None and MARKER in patched_nothing and nothing_rel is not None:
         write_latin1(BUILD_DIR / nothing_rel, patched_nothing)
         print(f"  -> {BUILD_DIR / nothing_rel}")
+    elif patched_nothing is not None:
+        print("  ! nothing.inc left unchanged in the build (P5 skipped, see above)")
     (BUILD_DIR / "mod.ini").write_text(MOD_INI, encoding="utf-8")
     (BUILD_DIR / "README.txt").write_text(README_TXT, encoding="utf-8")
 
